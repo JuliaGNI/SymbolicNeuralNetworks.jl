@@ -16,7 +16,7 @@ Differentiate the symbolic output of `nn`, i.e. `nn.model(nn.input, params(nn))`
 
 # Examples
 
-```jldoctest
+```jldoctest; filter = r"1 - \(tanh\((.*)\)\^2\)" => s"sech(\1)^2"
 using SymbolicNeuralNetworks: SymbolicNeuralNetwork, Gradient, derivative
 using AbstractNeuralNetworks
 
@@ -27,8 +27,11 @@ nn = SymbolicNeuralNetwork(c)
 # output
 
 1-element Vector{Symbolics.Num}:
- 1 - (tanh(W_2₁ + W_1₁ˏ₁*x₁ + W_1₁ˏ₂*x₂)^2)
+ sech(W_2₁ + W_1₁ˏ₁*x₁ + W_1₁ˏ₂*x₂)^2
 ```
+
+With `DiffRules` before 1.17 the derivative of `tanh` prints as `1 - (tanh(x)^2)` instead of
+`sech(x)^2`; the two expressions are equal.
 
 # Implementation
 
@@ -94,7 +97,7 @@ This is used by [`Gradient`](@ref) and by [`SymbolicPullback`](@ref).
 
 # Examples
 
-```jldoctest
+```jldoctest; filter = r"1 - \(tanh\((.*)\)\^2\)" => s"sech(\1)^2"
 using SymbolicNeuralNetworks: SymbolicNeuralNetwork, symbolic_parameter_gradient
 using AbstractNeuralNetworks
 using AbstractNeuralNetworks: params
@@ -106,8 +109,10 @@ symbolic_parameter_gradient(c(nn.input, params(nn)), nn)[1].L1.b
 # output
 
 1-element Vector{Symbolics.Num}:
- 1 - (tanh(W_2₁ + W_1₁ˏ₁*x₁ + W_1₁ˏ₂*x₂)^2)
+ sech(W_2₁ + W_1₁ˏ₁*x₁ + W_1₁ˏ₂*x₂)^2
 ```
+
+As in [`Gradient`](@ref), `DiffRules` before 1.17 prints this derivative as `1 - (tanh(x)^2)`.
 """
 function symbolic_parameter_gradient(f, nn::AbstractSymbolicNeuralNetwork)
     symbolic_parameter_gradient(f, params(nn))

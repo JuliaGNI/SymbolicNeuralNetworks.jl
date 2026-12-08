@@ -4,6 +4,16 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The doctests of `Gradient` and `symbolic_parameter_gradient` pass again.** `DiffRules` 1.17
+  writes the derivative of `tanh` as `sech(x)^2` instead of `1 - tanh(x)^2`, so the printed
+  gradient changed while its value did not. The expected output is now the `sech` form, and a
+  doctest filter maps the older form onto it, so the doctests pass with `DiffRules` before and
+  after 1.17.
+
 ## [0.10.0] — 2026-11-13
 
 ### Breaking
