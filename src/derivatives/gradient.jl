@@ -16,7 +16,7 @@ Differentiate the symbolic output of `nn`, i.e. `nn.model(nn.input, params(nn))`
 
 # Examples
 
-```jldoctest; filter = r"1 - \(tanh\((.*)\)\^2\)" => s"sech(\1)^2"
+```jldoctest; filter = r"(?|1 - \(tanh\((.*)\)\^2\)|sech\((.*)\)\^2)" => s"sech(\1)^2"
 using SymbolicNeuralNetworks: SymbolicNeuralNetwork, Gradient, derivative
 using AbstractNeuralNetworks
 
@@ -97,7 +97,7 @@ This is used by [`Gradient`](@ref) and by [`SymbolicPullback`](@ref).
 
 # Examples
 
-```jldoctest; filter = r"1 - \(tanh\((.*)\)\^2\)" => s"sech(\1)^2"
+```jldoctest; filter = r"(?|1 - \(tanh\((.*)\)\^2\)|sech\((.*)\)\^2)" => s"sech(\1)^2"
 using SymbolicNeuralNetworks: SymbolicNeuralNetwork, symbolic_parameter_gradient
 using AbstractNeuralNetworks
 using AbstractNeuralNetworks: params

@@ -11,8 +11,8 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 - **The doctests of `Gradient` and `symbolic_parameter_gradient` pass again.** `DiffRules` 1.17
   writes the derivative of `tanh` as `sech(x)^2` instead of `1 - tanh(x)^2`, so the printed
   gradient changed while its value did not. The expected output is now the `sech` form, and a
-  doctest filter maps the older form onto it, so the doctests pass with `DiffRules` before and
-  after 1.17.
+  doctest filter matches both forms and maps them to the `sech` form, so the doctests pass with
+  `DiffRules` before and after 1.17.
 
 ## [0.10.0] — 2026-11-13
 
