@@ -12,9 +12,10 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
   `input_dimension(::Chain)` and `output_dimension(::Chain)` itself, so this package no longer
   defines them; the values are the same, the input dimension of the first layer and the output
   dimension of the last. Julia refuses to precompile a package that overwrites a method of
-  another module, so this package cannot keep its own copies against 0.11. It is breaking because
-  the public API takes `AbstractNeuralNetworks` types, and 0.11 is a breaking release of that
-  package.
+  another module, so this package cannot keep its own copies against 0.11. This resolves
+  `KNOWN_ISSUES.md` K9 ([#35](https://github.com/JuliaGNI/SymbolicNeuralNetworks.jl/issues/35)).
+  It is breaking because the public API takes `AbstractNeuralNetworks` types, and 0.11 is a
+  breaking release of that package.
 
 ### Fixed
 

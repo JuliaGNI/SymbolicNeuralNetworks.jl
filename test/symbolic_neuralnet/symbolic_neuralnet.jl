@@ -23,8 +23,8 @@ c = Chain(Dense(2, 3, tanh), Dense(3, 1, tanh))
     end
 end
 
-# `AbstractNeuralNetworks` defines these for a layer; this package adds the `Chain` methods, which is
-# how `SymbolicNeuralNetwork` knows how many symbolic input variables to build.
+# `AbstractNeuralNetworks` defines these for a layer and for a `Chain`; the `Chain` methods are how
+# `SymbolicNeuralNetwork` knows how many symbolic input variables to build.
 @testset "dimensions" begin
     @test input_dimension(Dense(4, 7)) == 4
     @test output_dimension(Dense(4, 7)) == 7
