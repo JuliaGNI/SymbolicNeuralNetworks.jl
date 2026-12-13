@@ -85,15 +85,6 @@ when its fix merges, and the CHANGELOG entry of the fix names its ID.
 - kind: upstream
 - found: 2026-08-14
 
-### K9 · [#35](https://github.com/JuliaGNI/SymbolicNeuralNetworks.jl/issues/35) — partially resolved.
-
-- location: `src/symbolic_neuralnet/symbolic_neuralnet.jl`
-- evidence: `AbstractNeuralNetworks` 0.6.4 defines `input_dimension`/`output_dimension` for an `AbstractLayer`,
-  but not for a `Chain`, which is what this package calls them on. The two `Chain` methods still live
-  in `src/symbolic_neuralnet/symbolic_neuralnet.jl` and belong upstream.
-- kind: upstream
-- found: 2026-08-14
-
 ### K10 · The rewrite rules depend on undocumented properties of `Symbolics.build_function`'s output — the shape of the emitted function, that data arguments are only read one entry at a time, that `create_array` takes a type as its first argument, and that the in-place form addresses its output linearly.
 
 - location: `test/codegen/codegen_drift.jl`
