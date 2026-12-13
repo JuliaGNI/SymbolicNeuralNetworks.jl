@@ -68,20 +68,6 @@ SymbolicNeuralNetwork(layer::AbstractExplicitLayer) = SymbolicNeuralNetwork(Chai
 
 AbstractNeuralNetworks.params(nn::SymbolicNeuralNetwork) = nn.params
 
-"""
-    input_dimension(c::Chain)
-    output_dimension(c::Chain)
-
-The dimensions a `Chain` maps between, taken from its first and last layer.
-
-`AbstractNeuralNetworks` defines both for an `AbstractLayer`; these methods extend them to a whole
-`Chain`, which is what [`SymbolicNeuralNetwork`](@ref) needs to know how many symbolic input
-variables to build. They belong upstream too, see
-[issue #35](https://github.com/JuliaGNI/SymbolicNeuralNetworks.jl/issues/35).
-"""
-input_dimension(c::Chain) = input_dimension(c.layers[begin])
-output_dimension(c::Chain) = output_dimension(c.layers[end])
-
 function Base.show(io::IO, nn::SymbolicNeuralNetwork)
     print(io, "\nSymbolicNeuralNetwork with\n")
     print(io, "\nArchitecture = ")
