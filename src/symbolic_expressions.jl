@@ -13,8 +13,8 @@ Both representations `Symbolics` offers are covered. This package itself only ev
 of scalar expressions (see [`symbolic_variables`](@ref)), but a `Symbolics.Arr` handed in by a user
 is accepted as well and normalised by [`scalar_expressions`](@ref).
 """
-const SymbolicExpression = Union{Num, Symbolics.BasicSymbolic, AbstractArray{Num},
-    AbstractArray{<:Symbolics.BasicSymbolic}, Symbolics.Arr{Num}}
+const SymbolicExpression = Union{Num, SymbolicUtils.BasicSymbolic, AbstractArray{Num},
+    AbstractArray{<:SymbolicUtils.BasicSymbolic}, Symbolics.Arr{Num}}
 
 """
     EquationSet
