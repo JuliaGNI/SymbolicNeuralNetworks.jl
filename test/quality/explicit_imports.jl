@@ -30,6 +30,7 @@ const NON_PUBLIC_IMPORTS = (
 const NON_PUBLIC_QUALIFIED = (
     :AbstractExplicitLayer,     # AbstractNeuralNetworks
     :TanhActivation,            # AbstractNeuralNetworks
+    :BasicSymbolic,             # SymbolicUtils (non-public on SymbolicUtils 4.4)
     :variables                 # Symbolics
 )
 
