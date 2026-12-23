@@ -60,10 +60,14 @@ end
 "Every occurrence of the symbol `name` in `expr`, whether it is a read or not."
 occurrences_of(expr, name::Symbol) = collect_nodes(node -> node === name, expr)
 
-"Every local variable binding `name = …` in `expr`."
-function local_bindings(expr)
-    collect_nodes(expr) do node
+"Every local variable binding `name = …` in `expr` whose bound symbol is read at least twice."
+function shared_bindings(expr)
+    bindings = collect_nodes(expr) do node
         node isa Expr && node.head === :(=) && node.args[1] isa Symbol
+    end
+    filter(bindings) do node
+        name = node.args[1]
+        length(occurrences_of(expr, name)) - count(b -> b.args[1] === name, bindings) >= 2
     end
 end
 
@@ -99,7 +103,7 @@ end
     end
 
     # CSE must actually have happened, otherwise this is a re-run of the `cse = false` case
-    @test !isempty(local_bindings(body)) == cse
+    @test !isempty(shared_bindings(body)) == cse
 end
 
 @testset "in-place codegen, $ndata data argument(s), $name, cse = $cse" for (ndata, name, equation, svariables) in [
