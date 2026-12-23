@@ -6,6 +6,13 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 
 ## [Unreleased]
 
+### Changed
+
+- **Added standardised `ExplicitImports` quality checks (`test/quality/explicit_imports.jl`).**
+  Removed the unused `AbstractNeuralNetworks.architecture` import and switched
+  `Symbolics.BasicSymbolic` to `SymbolicUtils.BasicSymbolic` so non-public qualified accesses go
+  through their owning package.
+
 ### Fixed
 
 - **The codegen-drift guard (`test/codegen/codegen_drift.jl`) passes with `SymbolicUtils` 4.57.3+.**
