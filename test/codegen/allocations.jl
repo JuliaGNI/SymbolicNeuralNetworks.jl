@@ -93,6 +93,14 @@ function alloc_on_call!(calls, sink, target)
     return nothing
 end
 
+function alloc_except_call!(calls, sink, quiet_call)
+    calls[] += 1
+    if calls[] != quiet_call
+        sink[] = Vector{Float64}(undef, 64)
+    end
+    return nothing
+end
+
 function alloc_after_warmup!(calls, sink)
     calls[] += 1
     if calls[] > 1
@@ -153,6 +161,11 @@ batch = rand(1, BATCH_SIZE)
     @test min_allocated(alloc_after_warmup!, calls, sink) > 0
     @test calls[] == 6
 
+    # A stray spike on the first measured reading is rejected.
+    calls[] = 0
+    @test min_allocated(alloc_on_call!, calls, sink, 2) == 0
+    @test calls[] == 6
+
     # A stray spike on a middle measured reading is rejected.
     calls[] = 0
     @test min_allocated(alloc_on_call!, calls, sink, 4) == 0
@@ -165,6 +178,15 @@ batch = rand(1, BATCH_SIZE)
 
     calls[] = 0
     @test min_allocated(3, alloc_on_call!, calls, sink, 4) == 0
+    @test calls[] == 4
+
+    # The final reading (`n + 1`) contributes to the minimum for both default and explicit `n`.
+    calls[] = 0
+    @test min_allocated(alloc_except_call!, calls, sink, 6) == 0
+    @test calls[] == 6
+
+    calls[] = 0
+    @test min_allocated(3, alloc_except_call!, calls, sink, 4) == 0
     @test calls[] == 4
 
     # Explicit `n = 1` runs one warm-up call and one measured call.
