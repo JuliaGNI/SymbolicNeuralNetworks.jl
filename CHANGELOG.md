@@ -4,6 +4,15 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Added standardised `ExplicitImports` quality checks (`test/quality/explicit_imports.jl`).**
+  Removed the unused `AbstractNeuralNetworks.architecture` import and switched
+  `Symbolics.BasicSymbolic` to `SymbolicUtils.BasicSymbolic` so non-public qualified accesses go
+  through their owning package.
+
 ## [0.11.0] — 2026-12-13
 
 ### Breaking
