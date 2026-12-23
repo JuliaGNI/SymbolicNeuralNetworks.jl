@@ -22,6 +22,17 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
   `Symbolics.BasicSymbolic` to `SymbolicUtils.BasicSymbolic` so non-public qualified accesses go
   through their owning package.
 
+### Fixed
+
+- **The codegen-drift guard (`test/codegen/codegen_drift.jl`) passes with `SymbolicUtils` 4.57.3+.**
+  `SymbolicUtils` 4.57.3 renamed symbolic CSE temporaries from `##cse#` to `##cse_binding#`,
+  breaking the literal substring check on the emitted body. The test now inspects the syntax tree
+  for shared local variable bindings (bound symbols read at least twice), so it passes before and
+  after 4.57.3 without depending on the internal prefix.
+- **Raised the test `[compat]` floor for `Aqua` from `0.8.14` to `0.8.19`.** Earlier `Aqua`
+  releases re-resolve a fresh environment inside `test_persistent_tasks` instead of reusing the
+  loaded manifest, failing the CI Downgrade job on Julia 1.12.
+
 ## [0.11.0] — 2026-12-13
 
 ### Breaking
