@@ -4,6 +4,35 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- **Allocation assertions in `test/codegen/allocations.jl` now read through a shared `min_allocated`
+  barrier (`test/helpers/allocations.jl`).** All 8 allocation checks in
+  `test/codegen/allocations.jl` take the minimum of 5 warm readings after one warm-up call instead
+  of averaging a 100-iteration `(@allocated for … end) ÷ 100` loop, filtering out stray runtime
+  allocations while preserving every ceiling. Added unit tests for `min_allocated` covering positive
+  controls, `n < 1` rejection before invoking the callable, warm-up exclusion, spike rejection
+  (including the final reading), explicit sample counts, and keyword forwarding. `KNOWN_ISSUES.md`
+  K16 remains open for `scripts/allocation_comparison.jl`, which still uses the loop-division form.
+
+- **Added standardised `ExplicitImports` quality checks (`test/quality/explicit_imports.jl`).**
+  Removed the unused `AbstractNeuralNetworks.architecture` import and switched
+  `Symbolics.BasicSymbolic` to `SymbolicUtils.BasicSymbolic` so non-public qualified accesses go
+  through their owning package.
+
+### Fixed
+
+- **The codegen-drift guard (`test/codegen/codegen_drift.jl`) passes with `SymbolicUtils` 4.57.3+.**
+  `SymbolicUtils` 4.57.3 renamed symbolic CSE temporaries from `##cse#` to `##cse_binding#`,
+  breaking the literal substring check on the emitted body. The test now inspects the syntax tree
+  for shared local variable bindings (bound symbols read at least twice), so it passes before and
+  after 4.57.3 without depending on the internal prefix.
+- **Raised the test `[compat]` floor for `Aqua` from `0.8.14` to `0.8.19`.** Earlier `Aqua`
+  releases re-resolve a fresh environment inside `test_persistent_tasks` instead of reusing the
+  loaded manifest, failing the CI Downgrade job on Julia 1.12.
+
 ## [0.11.0] — 2026-12-13
 
 ### Breaking

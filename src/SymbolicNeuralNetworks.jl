@@ -24,7 +24,7 @@ import NeuralNetworkParameters: NetworkParameters, ParameterLayout, ParametersLa
                                 NestedLayout, TupleLayout, WrappedLayout, LeafLayout,
                                 FlatParameters, flatten, unflatten, parameterlayout,
                                 parameterrange, flatlength, parameter_eltype, mapparameters
-import AbstractNeuralNetworks: architecture, model, params
+import AbstractNeuralNetworks: model, params
 # defined upstream for an `AbstractLayer` and a `Chain`
 import AbstractNeuralNetworks: input_dimension, output_dimension
 # the accessor for a `Chain`'s layers, which the layerwise pullback decomposes a model with

@@ -2,6 +2,7 @@
 AbstractNeuralNetworks = "60874f82-5ada-4c70-bd1c-fa6be7711c8a"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+ExplicitImports = "7d51a73a-1435-4ff3-83d9-f097790105c7"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 JET = "c3a54625-cd67-489e-a8e7-0a5a0ff4e31b"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -17,8 +18,11 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 SymbolicNeuralNetworks = {path = ".."}
 
 [compat]
-Aqua = "0.8.14"
+# 0.8.19 is required so `test_persistent_tasks` reuses the loaded manifest and handles uninstalled
+# weak dependencies on Julia 1.12+.
+Aqua = "0.8.19"
 Documenter = "1.8.0"
+ExplicitImports = "1.15"
 ForwardDiff = "1"
 JET = "0.10, 0.11, 0.12, 0.13"
 Random = "1"
