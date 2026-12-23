@@ -52,9 +52,10 @@
 # out by layer, which is what tells the two apart. Re-run it across the supported versions before
 # changing a ceiling, and keep the recorded bounds up to date.
 #
-# Every `@allocated` sits inside a function that takes what it measures as an argument. A `@testset`
-# body is a closure, so an `@allocated` written directly in one measures boxed captures and reports a
-# figure that has nothing to do with the call.
+# Every allocation check reads through `min_allocated` (`test/helpers/allocations.jl`), a function
+# barrier that warms up the call and takes the minimum of five warm readings. A `@testset` body is a
+# closure, so an `@allocated` written directly in one measures boxed captures, and a single warm
+# reading can carry a stray runtime allocation.
 
 using SymbolicNeuralNetworks
 using SymbolicNeuralNetworks: Jacobian, derivative, symbolic_parameter_gradient,
@@ -65,25 +66,53 @@ using NeuralNetworkParameters: NetworkParameters, flatten
 using Test
 import Random
 
+include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
+
 Random.seed!(123)
 
 const HIDDEN = 4
 const BATCH_SIZE = 8
-const REPETITIONS = 100
-
-"Bytes per call of `f(args...)`, warmed up first so that compilation is not counted."
-function bytes_per_call(f, args...)
-    f(args...)
-    (@allocated for _ in 1:REPETITIONS
-        f(args...)
-    end) ÷ REPETITIONS
-end
 
 # `promoted_eltype` has to fold to a constant: the in-place path allocates the array its kernel writes
 # into *before* the kernel runs, so an element type that is not known at compile time makes that
 # allocation, the kernel call and everything after it dynamically dispatched. Compared rather than
 # returned, because returning a `Type` across a function barrier boxes it whether it folded or not.
 eltype_folds(x, ps) = promoted_eltype(x, ps) === Float64
+
+# Helpers for the `min_allocated` unit tests: each allocating helper escapes its vector into a `Ref`
+# so compiler escape analysis cannot elide the heap allocation.
+alloc_vec!(sink) = (sink[] = Vector{Float64}(undef, 16); nothing)
+noop_add(x) = x + 1
+count_call!(calls) = (calls[] += 1; nothing)
+
+function alloc_on_call!(calls, sink, target)
+    calls[] += 1
+    if calls[] == target
+        sink[] = Vector{Float64}(undef, 64)
+    end
+    return nothing
+end
+
+function alloc_after_warmup!(calls, sink)
+    calls[] += 1
+    if calls[] > 1
+        sink[] = Vector{Float64}(undef, 16)
+    end
+    return nothing
+end
+
+function record_kw!(calls, ok, expected, a, b; n = 0, scale = 1)
+    calls[] += 1
+    ok[] &= ((a, b, n, scale) == expected)
+    return a * scale + b + n
+end
+
+function alloc_if_kw!(sink; allocate = false)
+    if allocate
+        sink[] = Vector{Float64}(undef, 16)
+    end
+    return nothing
+end
 
 # `NonlinearIntegrators`' `ShallowNet` basis, the shape issue #55 was measured on.
 c = Chain(Dense(1, HIDDEN, tanh), Dense(HIDDEN, 1, identity; use_bias = false))
@@ -94,17 +123,87 @@ ps = params(nn)
 sample = [0.5]
 batch = rand(1, BATCH_SIZE)
 
+@testset "min_allocated" begin
+    sink = Ref(Float64[])
+    calls = Ref(0)
+
+    # Positive controls: the barrier observes real heap allocations.
+    @test min_allocated(alloc_vec!, sink) > 0
+    @test min_allocated(collect, sample) > 0
+    @test min_allocated(noop_add, 1) == 0
+
+    # `n < 1` is rejected before invoking `f`.
+    for (bad_n, pattern) in (
+        (0, r"^ArgumentError: min_allocated requires n >= 1, got 0$"),
+        (-1, r"^ArgumentError: min_allocated requires n >= 1, got -1$"),
+        (-5, r"^ArgumentError: min_allocated requires n >= 1, got -5$")
+    )
+        calls[] = 0
+        @test_throws pattern min_allocated(bad_n, count_call!, calls)
+        @test calls[] == 0
+    end
+
+    # Warm-up call is excluded from the measured minimum; default `n = 5` makes 6 calls total.
+    calls[] = 0
+    @test min_allocated(alloc_on_call!, calls, sink, 1) == 0
+    @test calls[] == 6
+
+    # An allocation on every measured reading is reported even when the warm-up call does not allocate.
+    calls[] = 0
+    @test min_allocated(alloc_after_warmup!, calls, sink) > 0
+    @test calls[] == 6
+
+    # A stray spike on a middle measured reading is rejected.
+    calls[] = 0
+    @test min_allocated(alloc_on_call!, calls, sink, 4) == 0
+    @test calls[] == 6
+
+    # A stray spike on the final reading (`n + 1`) is rejected for both default and explicit `n`.
+    calls[] = 0
+    @test min_allocated(alloc_on_call!, calls, sink, 6) == 0
+    @test calls[] == 6
+
+    calls[] = 0
+    @test min_allocated(3, alloc_on_call!, calls, sink, 4) == 0
+    @test calls[] == 4
+
+    # Explicit `n = 1` runs one warm-up call and one measured call.
+    calls[] = 0
+    @test min_allocated(1, alloc_on_call!, calls, sink, 1) == 0
+    @test calls[] == 2
+
+    calls[] = 0
+    @test min_allocated(1, alloc_on_call!, calls, sink, 2) > 0
+    @test calls[] == 2
+
+    # Positional and keyword arguments — including a keyword named `n` — are forwarded on every call.
+    ok = Ref(true)
+    calls[] = 0
+    @test min_allocated(record_kw!, calls, ok, (2, 3, 7, 4), 2, 3; n = 7, scale = 4) == 0
+    @test calls[] == 6
+    @test ok[]
+
+    ok[] = true
+    calls[] = 0
+    @test min_allocated(2, record_kw!, calls, ok, (5, 6, 9, 3), 5, 6; n = 9, scale = 3) == 0
+    @test calls[] == 3
+    @test ok[]
+
+    @test min_allocated(alloc_if_kw!, sink; allocate = true) > 0
+    @test min_allocated(alloc_if_kw!, sink; allocate = false) == 0
+end
+
 @testset "the element type folds to a constant" begin
-    @test bytes_per_call(eltype_folds, sample, ps) == 0
-    @test bytes_per_call(eltype_folds, batch, ps) == 0
+    @test min_allocated(eltype_folds, sample, ps) == 0
+    @test min_allocated(eltype_folds, batch, ps) == 0
 end
 
 # A bare `InPlaceBatchedFunction`: one output array per call and nothing else.
 @testset "a single equation" begin
     f = build_nn_function(derivative(Jacobian(snn)), snn)
     # not a path #55 touched; these are floor checks, so the margin is the loose one
-    @test bytes_per_call(f, sample, ps) <= 220      # measured 128 on 1.12
-    @test bytes_per_call(f, batch, ps) <= 220       # measured 144 on 1.12
+    @test min_allocated(f, sample, ps) <= 220      # measured 128 on 1.12
+    @test min_allocated(f, batch, ps) <= 220       # measured 144 on 1.12
 end
 
 # An `EquationSetFunction`: the same, plus `split_result` putting the flat result back into the
@@ -113,14 +212,14 @@ end
     f = build_nn_function(symbolic_parameter_gradient(c(snn.input, params(snn))[1], snn), snn)
 
     # single sample: `NeuralNetworkParameters.unflatten`, so the upstream half of the fix
-    @test bytes_per_call(f, sample, ps) <= 700      # <= 560 measured, 1056 with #55 open
+    @test min_allocated(f, sample, ps) <= 700      # <= 560 measured, 1056 with #55 open
     # batch: `unflatten_batch`, so this package's half
-    @test bytes_per_call(f, batch, ps) <= 2200      # <= 2048 measured, 2320 with #55 open
+    @test min_allocated(f, batch, ps) <= 2200      # <= 2048 measured, 2320 with #55 open
 
     # `split_result` on its own, on a result the kernel has already produced, so that a regression is
     # attributed to the splitting rather than to the kernel.
-    @test bytes_per_call(split_result, f.layout, f.f(sample, ps)) <= 450   # <= 352, was 800
-    @test bytes_per_call(split_result, f.layout, f.f(batch, ps)) <= 1300   # <= 1184, was 1424
+    @test min_allocated(split_result, f.layout, f.f(sample, ps)) <= 450   # <= 352, was 800
+    @test min_allocated(split_result, f.layout, f.f(batch, ps)) <= 1300   # <= 1184, was 1424
 end
 
 # `map` drops to `Base`'s `Any32` fallback past 32 children, which returns a tuple with no concrete

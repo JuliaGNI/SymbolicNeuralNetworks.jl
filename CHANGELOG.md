@@ -8,6 +8,15 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 
 ### Changed
 
+- **Allocation assertions in `test/codegen/allocations.jl` now read through a shared `min_allocated`
+  barrier (`test/helpers/allocations.jl`).** All 8 allocation checks in
+  `test/codegen/allocations.jl` take the minimum of 5 warm readings after one warm-up call instead
+  of averaging a 100-iteration `(@allocated for … end) ÷ 100` loop, filtering out stray runtime
+  allocations while preserving every ceiling. Added unit tests for `min_allocated` covering positive
+  controls, `n < 1` rejection before invoking the callable, warm-up exclusion, spike rejection
+  (including the final reading), explicit sample counts, and keyword forwarding. `KNOWN_ISSUES.md`
+  K16 remains open for `scripts/allocation_comparison.jl`, which still uses the loop-division form.
+
 - **Added standardised `ExplicitImports` quality checks (`test/quality/explicit_imports.jl`).**
   Removed the unused `AbstractNeuralNetworks.architecture` import and switched
   `Symbolics.BasicSymbolic` to `SymbolicUtils.BasicSymbolic` so non-public qualified accesses go
