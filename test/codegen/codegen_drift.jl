@@ -15,8 +15,8 @@
 # If an upstream release changes any of that, the rules would stop matching. Most of them then throw
 # by themselves; this test asserts the properties directly, so that drift fails here with a clear
 # message rather than surfacing as a confusing downstream error. Both code-generation modes are
-# checked: with `cse = true` (the default) the body becomes a `let` block of `var"##cse#N"` bindings,
-# which the rules must survive too.
+# checked: with `cse = true` (the default) the body holds intermediate bindings for shared
+# subexpressions, which the rules must survive too.
 
 using SymbolicNeuralNetworks
 using SymbolicNeuralNetworks: Jacobian, derivative, generated_expression,
@@ -31,7 +31,7 @@ import Random
 Random.seed!(123)
 
 # Two layers: a single `Dense` has no repeated subexpressions, so CSE would not kick in and the
-# `##cse#` assertion below would be vacuous.
+# CSE-binding assertion below would be vacuous.
 c = Chain(Dense(2, 3, tanh), Dense(3, 2, tanh))
 snn = SymbolicNeuralNetwork(c)
 nn = NeuralNetwork(c)
@@ -59,6 +59,13 @@ end
 
 "Every occurrence of the symbol `name` in `expr`, whether it is a read or not."
 occurrences_of(expr, name::Symbol) = collect_nodes(node -> node === name, expr)
+
+"Every local variable binding `name = …` in `expr`."
+function local_bindings(expr)
+    collect_nodes(expr) do node
+        node isa Expr && node.head === :(=) && node.args[1] isa Symbol
+    end
+end
 
 function build(equation, svariables...; inplace, cse)
     _, arrays = parameter_arguments(params(snn))
@@ -92,7 +99,7 @@ end
     end
 
     # CSE must actually have happened, otherwise this is a re-run of the `cse = false` case
-    @test occursin("##cse#", string(body)) == cse
+    @test !isempty(local_bindings(body)) == cse
 end
 
 @testset "in-place codegen, $ndata data argument(s), $name, cse = $cse" for (ndata, name, equation, svariables) in [

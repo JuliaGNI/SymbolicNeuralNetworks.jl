@@ -17,7 +17,9 @@ Zygote = "e88e6eb3-aa80-5325-afca-941959d7151f"
 SymbolicNeuralNetworks = {path = ".."}
 
 [compat]
-Aqua = "0.8.14"
+# 0.8.19 is required so `test_persistent_tasks` reuses the loaded manifest and handles uninstalled
+# weak dependencies on Julia 1.12+.
+Aqua = "0.8.19"
 Documenter = "1.8.0"
 ForwardDiff = "1"
 JET = "0.10, 0.11, 0.12, 0.13"
