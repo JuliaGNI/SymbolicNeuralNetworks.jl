@@ -24,6 +24,11 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 
 ### Fixed
 
+- **The `ExplicitImports` quality check (`test/quality/explicit_imports.jl`) passes on `Symbolics` 7.0.2.**
+  `Symbolics` 7.0.2 loads `NaNMath` with `using` rather than `import`, so `ExplicitImports` flags
+  `import Symbolics: NaNMath` under `all_explicit_imports_via_owners` at the compat floor.
+  Allowlisting `:NaNMath` in `all_explicit_imports_via_owners` keeps the Downgrade check green
+  without adding `NaNMath` as a direct dependency.
 - **The codegen-drift guard (`test/codegen/codegen_drift.jl`) passes with `SymbolicUtils` 4.57.3+.**
   `SymbolicUtils` 4.57.3 renamed symbolic CSE temporaries from `##cse#` to `##cse_binding#`,
   breaking the literal substring check on the emitted body. The test now inspects the syntax tree
