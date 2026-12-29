@@ -6,6 +6,8 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 
 ## [Unreleased]
 
+## [0.11.1] — 2026-12-29
+
 ### Changed
 
 - **Allocation assertions in `test/codegen/allocations.jl` now read through a shared `min_allocated`
@@ -14,8 +16,7 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
   of averaging a 100-iteration `(@allocated for … end) ÷ 100` loop, filtering out stray runtime
   allocations while preserving every ceiling. Added unit tests for `min_allocated` covering positive
   controls, `n < 1` rejection before invoking the callable, warm-up exclusion, spike rejection
-  (including the final reading), explicit sample counts, and keyword forwarding. `KNOWN_ISSUES.md`
-  K16 remains open for `scripts/allocation_comparison.jl`, which still uses the loop-division form.
+  (including the final reading), explicit sample counts, and keyword forwarding.
 
 - **Added standardised `ExplicitImports` quality checks (`test/quality/explicit_imports.jl`).**
   Removed the unused `AbstractNeuralNetworks.architecture` import and switched
@@ -24,6 +25,13 @@ All notable changes to `SymbolicNeuralNetworks.jl` are documented here. The form
 
 ### Fixed
 
+- **`build_nn_function`, `build_kernel`, and `build_kernel!` work with `Symbolics` 7.56.3+ (`fast_toexpr` codegen).**
+  `accumulate_into_output` now follows local aliases of the output argument (such as
+  `local var"##cse#0" = out`) and rewrites `setarray_constant_fill!` and `setarray_constant_run!`
+  calls emitted for runs of numeric constants, so both `reduce = hcat` and `reduce = +` preserve
+  batch offsets and accumulation. `use_generic_array_constructor` also rewrites `create_array`
+  calls whose array type comes from a temporary bound to `typeof(…)` and prunes the dead `typeof`
+  bindings before `index_by_batch` runs.
 - **The `ExplicitImports` quality check (`test/quality/explicit_imports.jl`) passes on `Symbolics` 7.0.2.**
   `Symbolics` 7.0.2 loads `NaNMath` with `using` rather than `import`, so `ExplicitImports` flags
   `import Symbolics: NaNMath` under `all_explicit_imports_via_owners` at the compat floor.
