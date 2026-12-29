@@ -163,8 +163,8 @@ end
     @test f(x, params(nn)) ≈ reduce(hcat, [c(x[:, k], params(nn)) for k in axes(x, 2)])
 end
 
-# Exercise `SymbolicUtils.Code.fast_toexpr` directly — the generator `Symbolics` 7.56.3 uses for
-# `cse = true` — so both codegen shapes are verified even when an older `Symbolics` is resolved.
+# Exercise `SymbolicUtils.Code.fast_toexpr` directly so both codegen shapes are verified even when
+# `Symbolics.build_function(; cse = true)` does not select it.
 if isdefined(SymbolicUtils.Code, :fast_toexpr) && isdefined(Symbolics, :VartypeT)
     @testset "fast_toexpr codegen end-to-end" begin
         function build_fast(eq, svariables...)
@@ -187,8 +187,8 @@ if isdefined(SymbolicUtils.Code, :fast_toexpr) && isdefined(Symbolics, :VartypeT
 
         for (label, target_eq, expected_hcat) in [
             ("vector", eq, ref_hcat),
-            ("constant fill", Num[eq[1], 0, 0, 0, 0, 0, 0, 0, 0, eq[2]],
-                vcat(ref_hcat[1:1, :], zeros(8, 5), ref_hcat[2:2, :])),
+            ("constant fill", Num[eq[1], 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, eq[2]],
+                vcat(ref_hcat[1:1, :], fill(3.0, 8, 5), ref_hcat[2:2, :])),
             ("constant run", Num[eq[1], 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, eq[2]],
                 vcat(ref_hcat[1:1, :], repeat(collect(1.5:1.0:8.5), 1, 5), ref_hcat[2:2, :]))
         ]
