@@ -162,4 +162,4 @@ Symbolics/SymbolicUtils and is asserted directly in `test/codegen/codegen_drift.
 
 each for `cse ∈ (false, true)`, since with CSE the body introduces intermediate `let` or `local`
 bindings for shared subexpressions that the rules have to survive too. Most rules also throw by
-matching; the test exists so that drift is reported at its source.
+themselves when they stop matching; the test exists so that drift is reported at its source.
