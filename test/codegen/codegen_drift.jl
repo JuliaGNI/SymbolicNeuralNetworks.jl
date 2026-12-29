@@ -22,7 +22,10 @@ using SymbolicNeuralNetworks
 using SymbolicNeuralNetworks: Jacobian, derivative, generated_expression,
                               parameter_arguments,
                               function_arguments_and_body, callee_name, postwalk,
-                              use_generic_array_constructor
+                              use_generic_array_constructor, _output_aliases,
+                              _rewrite_body, accumulate_into_output, function_expression,
+                              InPlaceBatchedFunction, OutOfPlaceBatchedFunction,
+                              SymbolicUtils, RuntimeGeneratedFunctions
 using AbstractNeuralNetworks: Chain, Dense, NeuralNetwork, params
 using Symbolics
 using Test
@@ -89,14 +92,17 @@ end
     @test length(names) == ndata + length(first(parameter_arguments(params(snn))))
     @test allunique(names)
 
-    # the array constructor still takes a type as its first argument, filled in with the type of one
-    # of the arguments — which is the one use of an argument that is not a read
+    # the array constructor takes a type derived from one of the arguments (inline or via a
+    # temporary) and `use_generic_array_constructor` rewrites every call to `Array`
     constructors = collect_nodes(node -> callee_name(node) === :create_array, body)
     @test !isempty(constructors)
-    @test all(node -> callee_name(node.args[2]) === :typeof, constructors)
+    @test all(node -> node.args[2] !== :Array, constructors)
 
     # apart from that, every data argument is read one entry at a time and never used as a whole
     fixed = use_generic_array_constructor(body)
+    fixed_constructors = collect_nodes(node -> callee_name(node) === :create_array, fixed)
+    @test length(fixed_constructors) == length(constructors)
+    @test all(node -> node.args[2] === :Array, fixed_constructors)
     for i in 1:ndata
         @test !isempty(reads_of(fixed, names[i]))
         @test length(occurrences_of(fixed, names[i])) == length(reads_of(fixed, names[i]))
@@ -119,16 +125,24 @@ end
 
     # the output argument is prepended and is *not* counted in the numbering of the others
     @test length(names) == 1 + ndata + length(first(parameter_arguments(params(snn))))
-    output_name = names[1]
+    output_names = _output_aliases(body, names[1])
 
-    # the output is addressed with a single linear index, whatever the shape of the equation, which
-    # is what lets `accumulate_into_output` offset the writes by the batch index
-    writes = collect_nodes(body) do node
+    # the output is addressed with a single linear index (directly, via a local alias, or via a
+    # constant-run helper), whatever the shape of the equation, which is what lets
+    # `accumulate_into_output` offset the writes by the batch index
+    scalar_writes = collect_nodes(body) do node
         node isa Expr && node.head === :(=) && node.args[1] isa Expr &&
-            node.args[1].head === :ref && node.args[1].args[1] === output_name
+            node.args[1].head === :ref && node.args[1].args[1] ∈ output_names
     end
-    @test length(writes) == length(Symbolics.scalarize(equation))
-    @test all(w -> length(w.args[1].args) == 2, writes)   # linear, never cartesian
+    batch_writes = collect_nodes(body) do node
+        callee_name(node) ∈ (:setarray_constant_fill!, :setarray_constant_run!) &&
+            length(node.args) == 5 && node.args[2] ∈ output_names
+    end
+    @test all(w -> length(w.args[1].args) == 2, scalar_writes)   # linear, never cartesian
+    @test all(w -> w.args[3] isa AbstractVector{<:Integer}, batch_writes)
+    total_writes = length(scalar_writes) +
+                   sum(w -> length(w.args[3]), batch_writes; init = 0)
+    @test total_writes == length(Symbolics.scalarize(equation))
 
     for i in 1:ndata
         @test !isempty(reads_of(body, names[1 + i]))
@@ -147,4 +161,65 @@ end
     f = build_nn_function(c(snn.input, params(snn)), snn; cse = cse)
     x = rand(2, 5)
     @test f(x, params(nn)) ≈ reduce(hcat, [c(x[:, k], params(nn)) for k in axes(x, 2)])
+end
+
+# Exercise `SymbolicUtils.Code.fast_toexpr` directly — the generator `Symbolics` 7.56.3 uses for
+# `cse = true` — so both codegen shapes are verified even when an older `Symbolics` is resolved.
+if isdefined(SymbolicUtils.Code, :fast_toexpr) && isdefined(Symbolics, :VartypeT)
+    @testset "fast_toexpr codegen end-to-end" begin
+        function build_fast(eq, svariables...)
+            _, arrays = parameter_arguments(params(snn))
+            eqs = Symbolics.scalarize(eq)
+            ir = SymbolicUtils.IRStructure{Symbolics.VartypeT}()
+            for item in eqs
+                SymbolicUtils.populate_ir!(ir, Symbolics.unwrap(item))
+            end
+            conv = (ex, st) -> SymbolicUtils.Code.fast_toexpr(ex, ir, copy(st.rewrites))
+            Symbolics.build_function(
+                eqs, svariables..., arrays...; expression = Val{true}, cse = false, conv = conv)
+        end
+
+        paths, _ = parameter_arguments(params(snn))
+        ps = params(nn)
+        x = rand(2, 5)
+        eq = Symbolics.scalarize(c(snn.input, params(snn)))
+        ref_hcat = reduce(hcat, [c(x[:, k], ps) for k in axes(x, 2)])
+
+        for (label, target_eq, expected_hcat) in [
+            ("vector", eq, ref_hcat),
+            ("constant fill", Num[eq[1], 0, 0, 0, 0, 0, 0, 0, 0, eq[2]],
+                vcat(ref_hcat[1:1, :], zeros(8, 5), ref_hcat[2:2, :])),
+            ("constant run", Num[eq[1], 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, eq[2]],
+                vcat(ref_hcat[1:1, :], repeat(collect(1.5:1.0:8.5), 1, 5), ref_hcat[2:2, :]))
+        ]
+            oop_ex, iip_ex = build_fast(target_eq, snn.input)
+
+            # Out-of-place: `use_generic_array_constructor` strips the temporary `typeof` binding.
+            oop_body = _rewrite_body(oop_ex, (:x1,), paths, nothing)
+            @test all(n -> n.args[2] === :Array,
+                collect_nodes(n -> callee_name(n) === :create_array, oop_body))
+            oop_kern = RuntimeGeneratedFunctions.RuntimeGeneratedFunction(
+                SymbolicNeuralNetworks, SymbolicNeuralNetworks,
+                function_expression((:x1, :ps, :k), oop_body))
+            for reduction in (hcat, +)
+                f_oop = OutOfPlaceBatchedFunction{1}(oop_kern, size(target_eq), reduction)
+                expected = reduction === hcat ? expected_hcat :
+                           vec(sum(expected_hcat; dims = 2))
+                @test f_oop(view(x, :, :), ps) ≈ expected
+            end
+
+            # In-place: follows output alias and handles constant-run calls.
+            for reduction in (hcat, +)
+                iip_body = _rewrite_body(iip_ex, (:x1,), paths, :out)
+                iip_body = accumulate_into_output(iip_body, :out, reduction, length(target_eq))
+                iip_kern = RuntimeGeneratedFunctions.RuntimeGeneratedFunction(
+                    SymbolicNeuralNetworks, SymbolicNeuralNetworks,
+                    function_expression((:out, :x1, :ps, :k), iip_body))
+                f_iip = InPlaceBatchedFunction{1}(iip_kern, size(target_eq), reduction)
+                expected = reduction === hcat ? expected_hcat :
+                           vec(sum(expected_hcat; dims = 2))
+                @test f_iip(x, ps) ≈ expected
+            end
+        end
+    end
 end

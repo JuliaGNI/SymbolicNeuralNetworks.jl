@@ -91,17 +91,20 @@ A few notes on why each rule is the way it is:
   to be two nearly identical pipelines — one for a single data argument, one for two — into one:
   the number of data arguments is now just a count.
 - **`create_array`** takes the array type to construct as its first argument, and `Symbolics` fills
-  that in with the type of one of the arguments. That is a parameter array or a data argument,
-  neither of which is the right thing to construct here (`SubArray`, `ReshapedArray`, a `NamedTuple`),
-  so it is replaced by the generic `Array`.
+  that in with the type of one of the arguments — either inline as `typeof(…)` or through a
+  temporary bound to `typeof(…)`. That argument is a parameter array or a data argument, neither of
+  which is the right thing to construct here (`SubArray`, `ReshapedArray`, a `NamedTuple`), so it
+  is replaced by the generic `Array` and the dead `typeof` temporaries are pruned.
 - **`index_by_batch`** is why the kernels take a batch index at all. It also *rejects* a data
   argument that is used other than by reading one entry from it, because the batch dimension would
   silently be ignored for that use.
 - **`accumulate_into_output`** relies on the in-place code addressing its output with a single
   *linear* index whatever the shape of the equation, which is what makes `(k-1)·L` the offset of
-  block `k` in the concatenated result. It insists on exactly one write per entry of the equation:
-  a rule that stopped matching would otherwise leave a kernel that still compiles and runs, but
-  writes every sample of the batch into the same place.
+  block `k` in the concatenated result. It follows local aliases of the output argument and handles
+  both element assignments and constant-run calls (`setarray_constant_fill!`,
+  `setarray_constant_run!`), insisting on `length(equation)` writes in total: a rule that stopped
+  matching would otherwise leave a kernel that still compiles and runs, but writes every sample of
+  the batch into the same place.
 
 !!! warning "SymbolicUtils embeds function objects, not symbols"
     In the emitted tree the callee of `(getindex)(x, 1)` is `Base.getindex` **itself**, not the symbol

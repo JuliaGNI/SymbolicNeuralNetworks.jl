@@ -155,10 +155,15 @@ end
 Replace `SymbolicUtils.Code.create_array(typeof(…), …)` with `create_array(Array, …)`.
 
 `create_array` takes the array type to construct as its first argument, and `Symbolics` fills that
-in with the type of one of the *arguments* of the generated function. For us that argument is the
-parameter set — a `NamedTuple`, from which no array can be constructed — and even where it is an
-array it may be a `SubArray` or a `ReshapedArray` that `create_array` has no method for. `Array` is
-the generic choice that works in every case.
+in with the type of one of the *arguments* of the generated function — either inline as
+`typeof(arg)` or via temporaries (`t1 = arg; t0 = typeof(t1); create_array(t0, …)`). For us that
+argument is the parameter set — a `NamedTuple`, from which no array can be constructed — and even
+where it is an array it may be a `SubArray` or a `ReshapedArray` that `create_array` has no method
+for. `Array` is the generic choice that works in every case.
+
+When `typeof(…)` was bound to a temporary, the now-unused `typeof` binding — and any single-use
+alias that only fed it — is dropped so no un-indexed reference to a data argument survives into
+[`index_by_batch`](@ref).
 
 # Examples
 
@@ -173,14 +178,113 @@ use_generic_array_constructor(:((SymbolicUtils.Code.create_array)(typeof(ps), no
 ```
 """
 function use_generic_array_constructor(expr)
-    postwalk(expr) do node
-        if callee_name(node) === :create_array && length(node.args) > 1 &&
-           callee_name(node.args[2]) === :typeof
-            Expr(:call, node.args[1], :Array, node.args[3:end]...)
+    typeof_bindings = _collect_unique_typeof_bindings(expr)
+    replaced = Set{Symbol}()
+    rewritten = postwalk(expr) do node
+        if callee_name(node) === :create_array && length(node.args) > 1
+            first_arg = node.args[2]
+            if callee_name(first_arg) === :typeof
+                Expr(:call, node.args[1], :Array, node.args[3:end]...)
+            elseif first_arg isa Symbol && haskey(typeof_bindings, first_arg)
+                push!(replaced, first_arg)
+                Expr(:call, node.args[1], :Array, node.args[3:end]...)
+            else
+                node
+            end
         else
             node
         end
     end
+    isempty(replaced) && return rewritten
+
+    rewritten = _prune_unused_bindings(rewritten, replaced)
+    alias_candidates = Set{Symbol}()
+    for sym in replaced
+        arg = typeof_bindings[sym]
+        arg isa Symbol && push!(alias_candidates, arg)
+    end
+    isempty(alias_candidates) ? rewritten :
+    _prune_unused_bindings(rewritten, alias_candidates)
+end
+
+function _binding_pair(node)
+    if node isa Expr && node.head === :(=) && length(node.args) == 2 &&
+       node.args[1] isa Symbol
+        return node.args[1]::Symbol => node.args[2]
+    elseif node isa Expr && node.head === :local && length(node.args) == 1
+        return _binding_pair(node.args[1])
+    end
+    return nothing
+end
+
+function _collect_unique_typeof_bindings(expr)
+    counts = Dict{Symbol, Int}()
+    bindings = Dict{Symbol, Any}()
+    _walk_bindings!(counts, bindings, expr)
+    for (sym, n) in counts
+        n > 1 && delete!(bindings, sym)
+    end
+    bindings
+end
+
+function _walk_bindings!(counts::Dict{Symbol, Int}, bindings::Dict{Symbol, Any}, node)
+    node isa Expr || return nothing
+    pair = _binding_pair(node)
+    if !isnothing(pair)
+        lhs, rhs = pair
+        counts[lhs] = get(counts, lhs, 0) + 1
+        if callee_name(rhs) === :typeof && length(rhs.args) == 2
+            bindings[lhs] = rhs.args[2]
+        end
+        return _walk_bindings!(counts, bindings, rhs)
+    end
+    for arg in node.args
+        _walk_bindings!(counts, bindings, arg)
+    end
+    return nothing
+end
+
+function _prune_unused_bindings(expr, candidates::AbstractSet{Symbol})
+    counts = Dict{Symbol, Int}()
+    reads = Dict{Symbol, Int}()
+    _count_symbol_uses!(counts, reads, expr, candidates)
+    dead = Set{Symbol}(
+        sym for sym in candidates if get(counts, sym, 0) == 1 && get(reads, sym, 0) == 0)
+    isempty(dead) && return expr
+    postwalk(expr) do node
+        if node isa Expr && node.head === :block
+            args = filter(node.args) do stmt
+                pair = _binding_pair(stmt)
+                isnothing(pair) || pair.first ∉ dead
+            end
+            Expr(:block, args...)
+        else
+            node
+        end
+    end
+end
+
+function _count_symbol_uses!(counts::Dict{Symbol, Int}, reads::Dict{Symbol, Int},
+        node, candidates::AbstractSet{Symbol})
+    if node isa Symbol
+        if node ∈ candidates
+            reads[node] = get(reads, node, 0) + 1
+        end
+        return nothing
+    end
+    node isa Expr || return nothing
+    pair = _binding_pair(node)
+    if !isnothing(pair)
+        lhs, rhs = pair
+        if lhs ∈ candidates
+            counts[lhs] = get(counts, lhs, 0) + 1
+        end
+        return _count_symbol_uses!(counts, reads, rhs, candidates)
+    end
+    for arg in node.args
+        _count_symbol_uses!(counts, reads, arg, candidates)
+    end
+    return nothing
 end
 
 """
@@ -264,8 +368,8 @@ end
 # for the whole batch at once instead of for one sample; `:ref` and `:.` nodes are where the
 # rewrites above and the parameter access legitimately leave a bare symbol behind.
 function _assert_indexed_only(node, data_names::Tuple)
-    (node isa Expr && node.head ∈ (:call, :ref, :.)) || return
-    arguments = node.head === :call ? node.args[2:end] : node.args
+    (node isa Expr && node.head ∈ (:call, :ref, :., :(=))) || return
+    arguments = node.head === :call || node.head === :(=) ? node.args[2:end] : node.args
     for argument in arguments
         argument isa Symbol && argument ∈ data_names &&
             throw(ArgumentError(
@@ -278,8 +382,12 @@ end
 @doc raw"""
     accumulate_into_output(expr, output_name, reduction, equation_length)
 
-Rewrite the `out[i] = …` assignments of in-place generated code so that a single preallocated array
-can hold the result of a whole batch.
+Rewrite the output writes of in-place generated code so that a single preallocated array can hold
+the result of a whole batch.
+
+Handles both direct writes to `output_name` (`out[i] = …`) and writes through a local alias
+(`local var"##cse#0" = out; var"##cse#0"[i] = …`), as well as the batched constant-run calls
+(`setarray_constant_fill!`, `setarray_constant_run!`) emitted for runs of numeric literals.
 
 Which rewrite applies depends on how the per-sample results are combined:
 - `reduction = +`: the writes become `+=`, so every sample accumulates into the same buffer (which
@@ -288,7 +396,7 @@ Which rewrite applies depends on how the per-sample results are combined:
   the offset of block `k` in the column-major layout of the concatenated result.
 
 The generated code addresses its output with a single *linear* index whatever the shape of the
-equation, which is what makes that offset arithmetic correct. `equation_length` assignments are
+equation, which is what makes that offset arithmetic correct. `equation_length` writes are
 expected, one per entry of the equation; anything else throws, because a `replace` that matches
 nothing would leave a kernel that still compiles and runs but writes every sample to the same place.
 
@@ -315,11 +423,18 @@ accumulate_into_output(:(out[1] = a), :out, +, 1)
 ```
 """
 function accumulate_into_output(expr, output_name::Symbol, reduction, equation_length::Integer)
+    output_names = _output_aliases(expr, output_name)
     writes = Ref(0)
     rewritten = postwalk(expr) do node
-        if _is_output_write(node, output_name)
+        if _is_output_write(node, output_names)
             writes[] += 1
-            _redirect_write(node, output_name, reduction, equation_length)
+            _redirect_write(node, reduction, equation_length)
+        elseif _is_constant_fill_write(node, output_names)
+            writes[] += length(node.args[3])
+            _redirect_constant_fill(node, reduction, equation_length)
+        elseif _is_constant_run_write(node, output_names)
+            writes[] += length(node.args[3])
+            _redirect_constant_run(node, reduction, equation_length)
         else
             node
         end
@@ -331,16 +446,119 @@ function accumulate_into_output(expr, output_name::Symbol, reduction, equation_l
     rewritten
 end
 
-function _is_output_write(node, output_name::Symbol)
-    node isa Expr && node.head === :(=) && node.args[1] isa Expr &&
-        node.args[1].head === :ref && node.args[1].args[1] === output_name
+function _output_aliases(expr, output_name::Symbol)
+    aliases = Set{Symbol}((output_name,))
+    bindings = Pair{Symbol, Symbol}[]
+    postwalk(expr) do node
+        pair = _binding_pair(node)
+        if !isnothing(pair) && pair.second isa Symbol
+            push!(bindings, pair.first => pair.second)
+        end
+        node
+    end
+    changed = true
+    while changed
+        changed = false
+        for (lhs, rhs) in bindings
+            if rhs ∈ aliases && lhs ∉ aliases
+                push!(aliases, lhs)
+                changed = true
+            end
+        end
+    end
+    aliases
 end
 
-function _redirect_write(node::Expr, ::Symbol, ::typeof(+), ::Integer)
+function _is_output_write(node, output_names::AbstractSet{Symbol})
+    node isa Expr && node.head === :(=) && node.args[1] isa Expr &&
+        node.args[1].head === :ref && length(node.args[1].args) == 2 &&
+        node.args[1].args[1] ∈ output_names
+end
+
+function _is_constant_fill_write(node, output_names::AbstractSet{Symbol})
+    callee_name(node) === :setarray_constant_fill! && length(node.args) == 5 &&
+        node.args[2] ∈ output_names && node.args[3] isa AbstractVector{<:Integer}
+end
+
+function _is_constant_run_write(node, output_names::AbstractSet{Symbol})
+    callee_name(node) === :setarray_constant_run! && length(node.args) == 5 &&
+        node.args[2] ∈ output_names && node.args[3] isa AbstractVector{<:Integer}
+end
+
+function _redirect_write(node::Expr, ::typeof(+), ::Integer)
     Expr(:+=, node.args[1], node.args[2])
 end
 
-function _redirect_write(node::Expr, output_name::Symbol, ::typeof(hcat), equation_length::Integer)
+function _redirect_write(node::Expr, ::typeof(hcat), equation_length::Integer)
+    target = node.args[1].args[1]
     index = node.args[1].args[2]
-    Expr(:(=), Expr(:ref, output_name, :($index + ($BATCH_INDEX - 1) * $equation_length)), node.args[2])
+    Expr(:(=), Expr(:ref, target, :($index + ($BATCH_INDEX - 1) * $equation_length)), node.args[2])
+end
+
+function _redirect_constant_fill(node::Expr, ::typeof(+), ::Integer)
+    Expr(:call, _accumulate_constant_fill!, node.args[2],
+        node.args[3], node.args[4], node.args[5])
+end
+
+function _redirect_constant_fill(node::Expr, ::typeof(hcat), equation_length::Integer)
+    Expr(:call, _offset_constant_fill!, node.args[2], node.args[3], node.args[4],
+        :(($BATCH_INDEX - 1) * $equation_length), node.args[5])
+end
+
+function _redirect_constant_run(node::Expr, ::typeof(+), ::Integer)
+    Expr(:call, _accumulate_constant_run!, node.args[2],
+        node.args[3], node.args[4], node.args[5])
+end
+
+function _redirect_constant_run(node::Expr, ::typeof(hcat), equation_length::Integer)
+    Expr(:call, _offset_constant_run!, node.args[2], node.args[3], node.args[4],
+        :(($BATCH_INDEX - 1) * $equation_length), node.args[5])
+end
+
+@noinline function _offset_constant_fill!(
+        arr, indices, value, offset::Integer, ::Val{inbounds}) where {inbounds}
+    for idx in indices
+        if inbounds
+            @inbounds arr[idx + offset] = value
+        else
+            arr[idx + offset] = value
+        end
+    end
+    return nothing
+end
+
+@noinline function _accumulate_constant_fill!(
+        arr, indices, value, ::Val{inbounds}) where {inbounds}
+    for idx in indices
+        if inbounds
+            @inbounds arr[idx] += value
+        else
+            arr[idx] += value
+        end
+    end
+    return nothing
+end
+
+@noinline function _offset_constant_run!(
+        arr, indices, values::AbstractVector, offset::Integer, ::Val{inbounds}) where {inbounds}
+    for (idx, value) in zip(indices, values)
+        if inbounds
+            @inbounds arr[idx + offset] = value
+        else
+            arr[idx + offset] = value
+        end
+    end
+    return nothing
+end
+
+@noinline function _accumulate_constant_run!(
+        arr, indices, values::AbstractVector, ::Val{inbounds}) where {inbounds}
+    for (idx, value) in zip(indices, values)
+        if inbounds
+            @inbounds arr[idx] += value
+        else
+            arr[idx] += value
+        end
+    end
+    return nothing
 end
