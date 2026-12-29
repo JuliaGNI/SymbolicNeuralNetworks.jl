@@ -185,19 +185,23 @@ if isdefined(SymbolicUtils.Code, :fast_toexpr) && isdefined(Symbolics, :VartypeT
         eq = Symbolics.scalarize(c(snn.input, params(snn)))
         ref_hcat = reduce(hcat, [c(x[:, k], ps) for k in axes(x, 2)])
 
-        for (label, target_eq, expected_hcat) in [
-            ("vector", eq, ref_hcat),
+        for (label, target_eq, expected_hcat, expected_helper) in [
+            ("vector", eq, ref_hcat, nothing),
             ("constant fill", Num[eq[1], 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0, eq[2]],
-                vcat(ref_hcat[1:1, :], fill(3.0, 8, 5), ref_hcat[2:2, :])),
+                vcat(ref_hcat[1:1, :], fill(3.0, 8, 5), ref_hcat[2:2, :]),
+                :setarray_constant_fill!),
             ("constant run", Num[eq[1], 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5, eq[2]],
-                vcat(ref_hcat[1:1, :], repeat(collect(1.5:1.0:8.5), 1, 5), ref_hcat[2:2, :]))
+                vcat(ref_hcat[1:1, :], repeat(collect(1.5:1.0:8.5), 1, 5), ref_hcat[2:2, :]),
+                :setarray_constant_run!)
         ]
             oop_ex, iip_ex = build_fast(target_eq, snn.input)
 
             # Out-of-place: `use_generic_array_constructor` strips the temporary `typeof` binding.
             oop_body = _rewrite_body(oop_ex, (:x1,), paths, nothing)
-            @test all(n -> n.args[2] === :Array,
-                collect_nodes(n -> callee_name(n) === :create_array, oop_body))
+            oop_constructors = collect_nodes(
+                n -> callee_name(n) === :create_array, oop_body)
+            @test !isempty(oop_constructors)
+            @test all(n -> n.args[2] === :Array, oop_constructors)
             oop_kern = RuntimeGeneratedFunctions.RuntimeGeneratedFunction(
                 SymbolicNeuralNetworks, SymbolicNeuralNetworks,
                 function_expression((:x1, :ps, :k), oop_body))
@@ -209,6 +213,11 @@ if isdefined(SymbolicUtils.Code, :fast_toexpr) && isdefined(Symbolics, :VartypeT
             end
 
             # In-place: follows output alias and handles constant-run calls.
+            if !isnothing(expected_helper) &&
+               isdefined(SymbolicUtils.Code, expected_helper)
+                @test !isempty(collect_nodes(
+                    n -> callee_name(n) === expected_helper, iip_ex))
+            end
             for reduction in (hcat, +)
                 iip_body = _rewrite_body(iip_ex, (:x1,), paths, :out)
                 iip_body = accumulate_into_output(iip_body, :out, reduction, length(target_eq))

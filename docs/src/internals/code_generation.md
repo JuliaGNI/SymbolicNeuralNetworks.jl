@@ -108,7 +108,8 @@ A few notes on why each rule is the way it is:
 
 !!! warning "SymbolicUtils embeds function objects, not symbols"
     In the emitted tree the callee of `(getindex)(x, 1)` is `Base.getindex` **itself**, not the symbol
-    `:getindex`; `typeof(…)`, on the other hand, is a symbol. A rule that matches only one of the two
+    `:getindex`, and `typeof(…)` appears as either `:typeof` or `Base.typeof` depending on the
+    code-generation path. A rule that matches only one of the two
     forms silently does nothing — and in the case of [`index_by_batch`](@ref) the result is still
     *correct for the first sample of a batch*, which makes the bug invisible in a smoke test.
     [`callee_name`](@ref) normalises all of the forms (symbol, function object, `GlobalRef`, qualified
@@ -159,6 +160,6 @@ Symbolics/SymbolicUtils and is asserted directly in `test/codegen/codegen_drift.
 - that the in-place form prepends its output argument and addresses it linearly,
 - that a scalar equation still has no in-place form,
 
-each for `cse ∈ (false, true)`, since with CSE the body becomes a `let` block of `var"##cse#N"`
-bindings that the rules have to survive too. Most rules also throw by themselves when they stop
+each for `cse ∈ (false, true)`, since with CSE the body introduces intermediate `let` or `local`
+bindings for shared subexpressions that the rules have to survive too. Most rules also throw by
 matching; the test exists so that drift is reported at its source.

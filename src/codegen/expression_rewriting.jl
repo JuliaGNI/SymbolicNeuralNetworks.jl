@@ -447,15 +447,14 @@ function accumulate_into_output(expr, output_name::Symbol, reduction, equation_l
 end
 
 function _output_aliases(expr, output_name::Symbol)
-    aliases = Set{Symbol}((output_name,))
-    bindings = Pair{Symbol, Symbol}[]
-    postwalk(expr) do node
-        pair = _binding_pair(node)
-        if !isnothing(pair) && pair.second isa Symbol
-            push!(bindings, pair.first => pair.second)
-        end
-        node
+    counts = Dict{Symbol, Int}()
+    bindings = Dict{Symbol, Symbol}()
+    _walk_alias_bindings!(counts, bindings, expr)
+    for (sym, n) in counts
+        n > 1 && delete!(bindings, sym)
     end
+
+    aliases = Set{Symbol}((output_name,))
     changed = true
     while changed
         changed = false
@@ -467,6 +466,24 @@ function _output_aliases(expr, output_name::Symbol)
         end
     end
     aliases
+end
+
+function _walk_alias_bindings!(
+        counts::Dict{Symbol, Int}, bindings::Dict{Symbol, Symbol}, node)
+    node isa Expr || return nothing
+    pair = _binding_pair(node)
+    if !isnothing(pair)
+        lhs, rhs = pair
+        counts[lhs] = get(counts, lhs, 0) + 1
+        if rhs isa Symbol
+            bindings[lhs] = rhs
+        end
+        return _walk_alias_bindings!(counts, bindings, rhs)
+    end
+    for arg in node.args
+        _walk_alias_bindings!(counts, bindings, arg)
+    end
+    return nothing
 end
 
 function _is_output_write(node, output_names::AbstractSet{Symbol})

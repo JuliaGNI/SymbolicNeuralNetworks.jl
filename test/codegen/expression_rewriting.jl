@@ -196,6 +196,19 @@ end
     chained = Expr(:block, :(a = out), :(b = a), :(b[1] = v))
     @test accumulate_into_output(chained, :out, +, 1) ==
           Expr(:block, :(a = out), :(b = a), :(b[1] += v))
+
+    reassigned_sym = Expr(:block, :(a = out), :(a = other), :(out[1] = x), :(a[1] = y))
+    @test accumulate_into_output(reassigned_sym, :out, hcat, 1) == Expr(:block,
+        :(a = out), :(a = other), :(out[1 + (k - 1) * 1] = x), :(a[1] = y))
+
+    reassigned_call = Expr(:block, :(a = out), :(a = zeros(1)), :(out[1] = x), :(a[1] = y))
+    @test accumulate_into_output(reassigned_call, :out, +, 1) == Expr(:block,
+        :(a = out), :(a = zeros(1)), :(out[1] += x), :(a[1] = y))
+
+    chained_reassigned = Expr(
+        :block, :(a = out), :(b = a), :(a = other), :(out[1] = x), :(b[1] = y))
+    @test accumulate_into_output(chained_reassigned, :out, +, 1) == Expr(:block,
+        :(a = out), :(b = a), :(a = other), :(out[1] += x), :(b[1] = y))
 end
 
 @testset "accumulate_into_output handles constant-run calls ($idxs_label, inbounds = $ib)" for (idxs_label, idxs) in (
