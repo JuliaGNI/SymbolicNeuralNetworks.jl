@@ -91,21 +91,25 @@ A few notes on why each rule is the way it is:
   to be two nearly identical pipelines — one for a single data argument, one for two — into one:
   the number of data arguments is now just a count.
 - **`create_array`** takes the array type to construct as its first argument, and `Symbolics` fills
-  that in with the type of one of the arguments. That is a parameter array or a data argument,
-  neither of which is the right thing to construct here (`SubArray`, `ReshapedArray`, a `NamedTuple`),
-  so it is replaced by the generic `Array`.
+  that in with the type of one of the arguments — either inline as `typeof(…)` or through a
+  temporary bound to `typeof(…)`. That argument is a parameter array or a data argument, neither of
+  which is the right thing to construct here (`SubArray`, `ReshapedArray`, a `NamedTuple`), so it
+  is replaced by the generic `Array` and the dead `typeof` temporaries are pruned.
 - **`index_by_batch`** is why the kernels take a batch index at all. It also *rejects* a data
   argument that is used other than by reading one entry from it, because the batch dimension would
   silently be ignored for that use.
 - **`accumulate_into_output`** relies on the in-place code addressing its output with a single
   *linear* index whatever the shape of the equation, which is what makes `(k-1)·L` the offset of
-  block `k` in the concatenated result. It insists on exactly one write per entry of the equation:
-  a rule that stopped matching would otherwise leave a kernel that still compiles and runs, but
-  writes every sample of the batch into the same place.
+  block `k` in the concatenated result. It follows local aliases of the output argument and handles
+  both element assignments and constant-run calls (`setarray_constant_fill!`,
+  `setarray_constant_run!`), insisting on `length(equation)` writes in total: a rule that stopped
+  matching would otherwise leave a kernel that still compiles and runs, but writes every sample of
+  the batch into the same place.
 
 !!! warning "SymbolicUtils embeds function objects, not symbols"
     In the emitted tree the callee of `(getindex)(x, 1)` is `Base.getindex` **itself**, not the symbol
-    `:getindex`; `typeof(…)`, on the other hand, is a symbol. A rule that matches only one of the two
+    `:getindex`, and `typeof(…)` appears as either `:typeof` or `Base.typeof` depending on the
+    code-generation path. A rule that matches only one of the two
     forms silently does nothing — and in the case of [`index_by_batch`](@ref) the result is still
     *correct for the first sample of a batch*, which makes the bug invisible in a smoke test.
     [`callee_name`](@ref) normalises all of the forms (symbol, function object, `GlobalRef`, qualified
@@ -156,6 +160,6 @@ Symbolics/SymbolicUtils and is asserted directly in `test/codegen/codegen_drift.
 - that the in-place form prepends its output argument and addresses it linearly,
 - that a scalar equation still has no in-place form,
 
-each for `cse ∈ (false, true)`, since with CSE the body becomes a `let` block of `var"##cse#N"`
-bindings that the rules have to survive too. Most rules also throw by themselves when they stop
-matching; the test exists so that drift is reported at its source.
+each for `cse ∈ (false, true)`, since with CSE the body introduces intermediate `let` or `local`
+bindings for shared subexpressions that the rules have to survive too. Most rules also throw by
+themselves when they stop matching; the test exists so that drift is reported at its source.
